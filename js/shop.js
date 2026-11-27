@@ -904,7 +904,7 @@
    - 9 karet: 3 nejlevnější + 6 náhodných; na mobilu 6 a „Zobrazit další“
    - vynechá: bez fotky (dočasně, než se fotky doplní), vyprodané, už v košíku
    - přidání: shoptet.cartShared.addToCart({priceId}); priceId se dotáhne z detailu až při kliknutí;
-     produkt s variantami (bez jednoho priceId) otevře detail
+     produkt s variantami → nejlevnější varianta skladem (papírky = 1 ks); detail jen když nic nejde
    - TEST: zapne se jen po otevření /kosik/?merchtest=1 (vypnutí ?merchtest=0); bez toho nedělá nic */
 (function () {
   'use strict';
@@ -1068,14 +1068,42 @@
     }).catch(function () {});
   }
 
+  // JSON objekt za „necessaryVariantData = “ (varianty: id = priceId, isNotSoldOut, priceUnformatted)
+  function variantData(h) {
+    var i = h.indexOf('necessaryVariantData = {');
+    if (i < 0) return null;
+    i = h.indexOf('{', i);
+    var d = 0, inStr = false;
+    for (var k = i; k < h.length; k++) {
+      var c = h[k];
+      if (inStr) { if (c === '\\') k++; else if (c === '"') inStr = false; continue; }
+      if (c === '"') inStr = true;
+      else if (c === '{') d++;
+      else if (c === '}' && --d === 0) { try { return JSON.parse(h.slice(i, k + 1)); } catch (e) { return null; } }
+    }
+    return null;
+  }
+
+  // priceId k přidání: produkt bez variant → jeho priceId; s variantami → nejlevnější varianta skladem
+  // (u papírků „Počet Ks“ = 1 ks, tj. cena „od …“ z karty). Nic nejde → null → otevře se detail.
   function priceIdFor(url) {
     return fetch(url, { credentials: 'same-origin' }).then(function (r) { return r.text(); }).then(function (h) {
       var doc = new DOMParser().parseFromString(h, 'text/html');
       var f = doc.getElementById('product-detail-form');
       if (!f) return null;
-      var ins = f.querySelectorAll('input[type="hidden"][name="priceId"]');
-      if (ins.length !== 1 || f.querySelector('select[name="priceId"], .variant-list, [name^="parameterValueId"]')) return null;
-      return ins[0].value || null;
+      var hasVar = f.querySelector('select[name="priceId"], .variant-list, [name^="parameterValueId"]');
+      if (!hasVar) {
+        var ins = f.querySelectorAll('input[type="hidden"][name="priceId"]');
+        return ins.length === 1 ? (ins[0].value || null) : null;
+      }
+      var vd = variantData(h), best = null;
+      if (!vd) return null;
+      Object.keys(vd).forEach(function (k) {
+        var v = vd[k];
+        if (!v || !v.id || !v.isNotSoldOut || v.zeroPrice) return;
+        if (!best || (+v.priceUnformatted) < (+best.priceUnformatted)) best = v;
+      });
+      return best ? String(best.id) : null;
     });
   }
 
