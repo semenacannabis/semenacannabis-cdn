@@ -904,7 +904,8 @@
    - 9 karet: 3 nejlevnější + 6 náhodných; na mobilu 6 a „Zobrazit další“
    - vynechá: bez fotky (dočasně, než se fotky doplní), vyprodané, už v košíku
    - přidání: shoptet.cartShared.addToCart({priceId}); priceId se dotáhne z detailu až při kliknutí;
-     produkt s variantami → nejlevnější varianta skladem (papírky = 1 ks); detail jen když nic nejde
+     varianty: počet kusů → nejlevnější skladem (papírky = 1 ks); jeden jiný parametr (Barva) → výběr v kartě;
+     jinak detail
    - TEST: zapne se jen po otevření /kosik/?merchtest=1 (vypnutí ?merchtest=0); bez toho nedělá nic */
 (function () {
   'use strict';
@@ -941,6 +942,10 @@
     '.scm-add{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;padding:0;border:2px solid #2a7d46;background:#fff;color:#2a7d46;font:700 18px/1 Ubuntu,sans-serif;border-radius:999px;cursor:pointer;transition:background .15s,color .15s}' +
     '.scm-add:hover,.scm-add.is-in{background:#2a7d46;color:#fff}' +
     '.scm-add.is-busy{opacity:.5;cursor:wait}' +
+    '.scm-opts{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 6px}' +
+    '.scm-opt{font:700 11px/1 Ubuntu,sans-serif;padding:4px 8px;border:1px solid #cfe3d4;border-radius:999px;background:#fff;color:#1c2b23;cursor:pointer}' +
+    '.scm-opt:hover{border-color:#2a7d46}' +
+    '.scm-opt.is-on{border-color:#2a7d46;background:#2a7d46;color:#fff}' +
     '.scm-more{display:none;margin:4px 0 8px;width:100%;padding:10px;border:2px solid #2a7d46;background:#fff;color:#2a7d46;font:700 14px Ubuntu,sans-serif;border-radius:999px;cursor:pointer}' +
     '@media (max-width:991px){.scm-grid{grid-template-columns:1fr 1fr}}' +
     '@media (max-width:640px){.scm-grid{grid-template-columns:1fr;gap:10px}.scm .scm-all{margin-bottom:16px}' +
@@ -1065,6 +1070,7 @@
       var s2 = document.querySelector('.cart-content .cart-summary');
       if (!s2) return;
       s2.parentNode.insertBefore(el, s2);
+      watch(el);
     }).catch(function () {});
   }
 
@@ -1084,37 +1090,92 @@
     return null;
   }
 
-  // priceId k přidání: produkt bez variant → jeho priceId; s variantami → nejlevnější varianta skladem
-  // (u papírků „Počet Ks“ = 1 ks, tj. cena „od …“ z karty). Nic nejde → null → otevře se detail.
-  function priceIdFor(url) {
+  // Co jde přidat (z detailu produktu, cache v sessionStorage):
+  //  {pid}               bez variant, nebo varianty jen „Počet Ks“ apod. → nejlevnější skladem (papírky = 1 ks)
+  //  {opts:[{label,pid}]} jeden jiný parametr (např. Barva) → v kartě tlačítka na výběr (zadání 27. 11. 2026)
+  //  null                nic nejde / složitější varianty → „+“ otevře detail
+  var QTY = /po[čc]et|ks\b|kus|balen|box/i, VKEY = 'scmVarCache', vmem = {};
+  function readV() { try { var c = JSON.parse(sessionStorage.getItem(VKEY) || 'null'); return c && Date.now() - c.t < TTL ? c.m : {}; } catch (e) { return {}; } }
+  function saveV(url, val) { try { var m = readV(); m[url] = val; sessionStorage.setItem(VKEY, JSON.stringify({ t: Date.now(), m: m })); } catch (e) {} }
+
+  function info(url) {
+    if (url in vmem) return Promise.resolve(vmem[url]);
+    var m = readV();
+    if (url in m) { vmem[url] = m[url]; return Promise.resolve(m[url]); }
     return fetch(url, { credentials: 'same-origin' }).then(function (r) { return r.text(); }).then(function (h) {
-      var doc = new DOMParser().parseFromString(h, 'text/html');
+      var res = null, doc = new DOMParser().parseFromString(h, 'text/html');
       var f = doc.getElementById('product-detail-form');
-      if (!f) return null;
-      var hasVar = f.querySelector('select[name="priceId"], .variant-list, [name^="parameterValueId"]');
-      if (!hasVar) {
-        var ins = f.querySelectorAll('input[type="hidden"][name="priceId"]');
-        return ins.length === 1 ? (ins[0].value || null) : null;
+      if (f) {
+        var sels = f.querySelectorAll('select[name^="parameterValueId"]');
+        if (!sels.length && !f.querySelector('select[name="priceId"], .variant-list')) {
+          var ins = f.querySelectorAll('input[type="hidden"][name="priceId"]');
+          if (ins.length === 1 && ins[0].value) res = { pid: ins[0].value };
+        } else {
+          var vd = variantData(h) || {}, keys = Object.keys(vd).filter(function (k) {
+            var v = vd[k]; return v && v.id && v.isNotSoldOut && !v.zeroPrice;
+          });
+          var other = [].filter.call(sels, function (s) { return !QTY.test(s.getAttribute('data-parameter-name') || ''); });
+          if (keys.length && !other.length) {            // jen počet kusů → nejlevnější
+            keys.sort(function (a, b) { return (+vd[a].priceUnformatted) - (+vd[b].priceUnformatted); });
+            res = { pid: String(vd[keys[0]].id) };
+          } else if (keys.length && other.length === 1 && sels.length === 1) {   // jeden parametr (Barva…)
+            var lab = {};
+            [].forEach.call(other[0].options, function (o) { if (o.value) lab[o.value] = o.textContent.trim(); });
+            var opts = keys.map(function (k) { var p = k.split('-'); return { label: lab[p[1]] || p[1], pid: String(vd[k].id) }; })
+              .filter(function (o) { return o.label; });
+            if (opts.length === 1) res = { pid: opts[0].pid };
+            else if (opts.length > 1) res = { opts: opts, name: other[0].getAttribute('data-parameter-name') || '' };
+          }
+        }
       }
-      var vd = variantData(h), best = null;
-      if (!vd) return null;
-      Object.keys(vd).forEach(function (k) {
-        var v = vd[k];
-        if (!v || !v.id || !v.isNotSoldOut || v.zeroPrice) return;
-        if (!best || (+v.priceUnformatted) < (+best.priceUnformatted)) best = v;
-      });
-      return best ? String(best.id) : null;
+      vmem[url] = res; saveV(url, res);
+      return res;
     });
+  }
+
+  // tlačítka s výběrem (Barva…) doplnit do karet, až je box vidět
+  function decorate(box) {
+    box.querySelectorAll('.scm-item').forEach(function (it) {
+      if (it.getAttribute('data-dec')) return;
+      it.setAttribute('data-dec', '1');
+      info(it.getAttribute('data-url')).then(function (r) {
+        if (!r || !r.opts) return;
+        var w = document.createElement('div');
+        w.className = 'scm-opts';
+        w.setAttribute('role', 'group');
+        w.setAttribute('aria-label', r.name || 'Varianta');
+        w.innerHTML = r.opts.map(function (o, n) {
+          return '<button type="button" class="scm-opt' + (n ? '' : ' is-on') + '" data-pid="' + esc(o.pid) + '" aria-pressed="' + (n ? 'false' : 'true') + '">' + esc(o.label) + '</button>';
+        }).join('');
+        var bot = it.querySelector('.scm-bot');
+        bot.parentNode.insertBefore(w, bot);
+      }).catch(function () {});
+    });
+  }
+  function watch(box) {
+    if (!('IntersectionObserver' in window)) { decorate(box); return; }
+    var io = new IntersectionObserver(function (en) {
+      if (en.some(function (x) { return x.isIntersecting; })) { io.disconnect(); decorate(box); }
+    }, { rootMargin: '300px' });
+    io.observe(box);
   }
 
   document.addEventListener('click', function (e) {
     var more = e.target.closest && e.target.closest('.scm-more');
-    if (more) { more.closest('.scm').classList.add('is-open'); return; }
+    if (more) { more.closest('.scm').classList.add('is-open'); decorate(more.closest('.scm')); return; }
+    var opt = e.target.closest && e.target.closest('.scm-opt');
+    if (opt) {
+      opt.parentNode.querySelectorAll('.scm-opt').forEach(function (o) { o.classList.remove('is-on'); o.setAttribute('aria-pressed', 'false'); });
+      opt.classList.add('is-on'); opt.setAttribute('aria-pressed', 'true');
+      return;
+    }
     var b = e.target.closest && e.target.closest('.scm-add');
     if (!b || b.classList.contains('is-busy') || b.classList.contains('is-in')) return;
     var it = b.closest('.scm-item'), url = it.getAttribute('data-url');
+    var chosen = it.querySelector('.scm-opt.is-on');
     b.classList.add('is-busy');
-    priceIdFor(url).then(function (pid) {
+    (chosen ? Promise.resolve({ pid: chosen.getAttribute('data-pid') }) : info(url)).then(function (r) {
+      var pid = r && (r.pid || (r.opts && r.opts[0].pid));
       if (!pid || !window.shoptet || !shoptet.cartShared || !shoptet.cartShared.addToCart) { location.href = url; return; }
       b.classList.remove('is-busy'); b.classList.add('is-in'); b.textContent = '✓';
       shoptet.cartShared.addToCart({ priceId: pid, amount: 1 });
