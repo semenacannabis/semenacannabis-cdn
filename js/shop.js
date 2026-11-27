@@ -906,16 +906,11 @@
    - přidání: shoptet.cartShared.addToCart({priceId}); priceId se dotáhne z detailu až při kliknutí;
      varianty: počet kusů → nejlevnější skladem (papírky = 1 ks); jeden jiný parametr (Barva) → výběr v kartě;
      jinak detail
-   - TEST: zapne se jen po otevření /kosik/?merchtest=1 (vypnutí ?merchtest=0); bez toho nedělá nic */
+   - SPUŠTĚNO PRO VŠECHNY 27. 11. 2026 (test přes ?merchtest zrušen) */
 (function () {
   'use strict';
-  var KEY = 'scmMerchTest', CACHE = 'scmMerchCache', TTL = 30 * 60 * 1000;
-  var q = location.search;
-  try {
-    if (/[?&]merchtest=1/.test(q)) localStorage.setItem(KEY, '1');
-    if (/[?&]merchtest=0/.test(q)) localStorage.removeItem(KEY);
-    if (localStorage.getItem(KEY) !== '1') return;   // ← po schválení tenhle řádek smazat
-  } catch (e) { return; }
+  var CACHE = 'scmMerchCache', TTL = 30 * 60 * 1000;
+  try { localStorage.removeItem('scmMerchTest'); } catch (e) {}   // úklid po testu
   if (!/^\/kosik\/?$/.test(location.pathname)) return;
 
   var CSS = '' +
