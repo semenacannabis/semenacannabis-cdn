@@ -1187,3 +1187,78 @@
   });
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', render); else render();
 })();
+
+/* === ZIMA START === */
+/* Zima na webu (27. 11. 2026) – zdroj pozadi-pohyb/zima-web.src.js, sestavuje build-zima.js
+   - od 27. 11. do 31. 12.: vánoční ozdoby na rostlinách v pozadí + sněžení
+   - leden a únor: jen sněžení; od března se nespustí nic (není co vypínat)
+   - ozdoby = SVG vrstva nad obrázkem pozadí šablony (stejná velikost a opakování), bez dalšího stahování
+   - sníh: jedno plátno přes okno, kliky propouští; pauza na skryté záložce; méně vloček na mobilu;
+     „omezit pohyb“ v systému = bez sněhu */
+(function () {
+  'use strict';
+  var now = new Date(), m = now.getMonth(), d = now.getDate();
+  var ozdoby = (m === 10 && d >= 27) || m === 11;
+  var snih = ozdoby || m === 0 || m === 1;
+  if (!snih) return;
+
+  function start() {
+    var b = document.body;
+    if (!b || b.getAttribute('data-sc-zima')) return;
+    b.setAttribute('data-sc-zima', '1');
+
+    // ozdoby: přidat vrstvu před obrázek pozadí šablony
+    if (ozdoby) {
+      var cs = getComputedStyle(b), bi = cs.backgroundImage;
+      if (bi && bi.indexOf('background') > -1 && bi.indexOf('svg+xml') < 0) {
+        b.style.backgroundImage = 'url("data:image/svg+xml,' + encodeURIComponent(SVG) + '"),' + bi;
+        b.style.backgroundSize = '100% auto,' + cs.backgroundSize;
+        b.style.backgroundPosition = '50% 0,' + cs.backgroundPosition;
+        b.style.backgroundRepeat = 'repeat,' + cs.backgroundRepeat;
+      }
+    }
+
+    if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+
+    var c = document.createElement('canvas');
+    c.setAttribute('aria-hidden', 'true');
+    c.style.cssText = 'position:fixed;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:2147483000';
+    b.appendChild(c);
+    var x = c.getContext('2d'), W, H, D, F = [], on = false;
+
+    function flake(any) {
+      var z = Math.random();
+      return { x: Math.random() * W, y: any ? Math.random() * H : -10, r: 1.5 + z * 4.2, v: .6 + z * 1.8,
+        s: Math.random() * 6.28, w: .4 + Math.random() * .9, o: .55 + z * .45 };
+    }
+    function size() {
+      D = Math.min(window.devicePixelRatio || 1, 1.5); W = innerWidth; H = innerHeight;
+      c.width = Math.round(W * D); c.height = Math.round(H * D); x.setTransform(D, 0, 0, D, 0, 0);
+      var n = Math.round(Math.min(W < 768 ? 90 : 260, Math.max(60, W * H / 6500)));
+      while (F.length < n) F.push(flake(true));
+      F.length = n;
+    }
+    function step() {
+      if (!on) return;
+      x.clearRect(0, 0, W, H);
+      for (var i = 0; i < F.length; i++) {
+        var f = F[i];
+        f.y += f.v; f.s += .012 * f.w; f.x += Math.sin(f.s) * .6 * f.w;
+        if (f.y > H + 10) { F[i] = flake(false); continue; }
+        if (f.x < -10) f.x = W + 10; else if (f.x > W + 10) f.x = -10;
+        x.beginPath(); x.arc(f.x, f.y, f.r, 0, 6.283);
+        x.fillStyle = 'rgba(255,255,255,' + f.o + ')'; x.fill();
+        x.lineWidth = .8; x.strokeStyle = 'rgba(120,150,175,' + (f.o * .55) + ')'; x.stroke();
+      }
+      requestAnimationFrame(step);
+    }
+    function go() { var v = !document.hidden; if (v && !on) { on = true; requestAnimationFrame(step); } else if (!v) on = false; }
+    var t; addEventListener('resize', function () { clearTimeout(t); t = setTimeout(size, 150); });
+    document.addEventListener('visibilitychange', go);
+    size(); go();
+  }
+
+  var SVG = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 1900 3228\" width=\"1900\" height=\"3228\"><defs><radialGradient id=\"lesk\" cx=\".35\" cy=\".3\" r=\".75\"><stop offset=\"0\" stop-color=\"#fff\" stop-opacity=\".85\"/><stop offset=\".25\" stop-color=\"#fff\" stop-opacity=\".25\"/><stop offset=\".6\" stop-color=\"#fff\" stop-opacity=\"0\"/><stop offset=\"1\" stop-color=\"#000\" stop-opacity=\".28\"/></radialGradient><g id=\"o\"><path d=\"M0 0 C-3 8 3 14 0 22\" fill=\"none\" stroke=\"#b08d3c\" stroke-width=\"2\"/><rect x=\"-7\" y=\"21\" width=\"14\" height=\"10\" rx=\"2\" fill=\"#d4b25a\" stroke=\"#9c7a2c\" stroke-width=\"1.2\"/><circle cx=\"0\" cy=\"54\" r=\"25\" fill=\"currentColor\"/><circle cx=\"0\" cy=\"54\" r=\"25\" fill=\"url(#lesk)\"/><ellipse cx=\"-9\" cy=\"44\" rx=\"6\" ry=\"4\" fill=\"#fff\" opacity=\".75\" transform=\"rotate(-30 -9 44)\"/></g></defs><g id=\"L\"><use xlink:href=\"#o\" color=\"#c8102e\" transform=\"translate(34 178) scale(.8)\"/><use xlink:href=\"#o\" color=\"#d9a520\" transform=\"translate(64 250) scale(.95)\"/><use xlink:href=\"#o\" color=\"#1f5fbf\" transform=\"translate(58 520) scale(.8)\"/><use xlink:href=\"#o\" color=\"#c8102e\" transform=\"translate(118 662) scale(1)\"/><use xlink:href=\"#o\" color=\"#d9a520\" transform=\"translate(88 880) scale(.85)\"/><use xlink:href=\"#o\" color=\"#8e9aa6\" transform=\"translate(128 1028) scale(.95)\"/><use xlink:href=\"#o\" color=\"#c8102e\" transform=\"translate(108 1262) scale(.9)\"/><use xlink:href=\"#o\" color=\"#1f5fbf\" transform=\"translate(62 1470) scale(.85)\"/></g><use xlink:href=\"#L\" transform=\"translate(0 1614)\"/><use xlink:href=\"#L\" transform=\"translate(1900 0) scale(-1 1)\"/><use xlink:href=\"#L\" transform=\"translate(1900 1614) scale(-1 1)\"/></svg>";
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
+})();
+/* === ZIMA KONEC === */
