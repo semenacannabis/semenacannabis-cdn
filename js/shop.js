@@ -1034,12 +1034,21 @@
 
   var lastPick = null;
 
+  // po změně košíku: nechat dosavadní karty (bez těch, co už jsou v košíku) a doplnit do 9
+  function refill(prev, items) {
+    var cart = inCart();
+    var keep = prev.filter(function (i) { return !cart[i.url]; });
+    var urls = {}; keep.forEach(function (i) { urls[i.url] = 1; });
+    var more = pick(items).filter(function (i) { return !urls[i.url]; });
+    return keep.concat(more).slice(0, 9);
+  }
+
   function render() {
     var summary = document.querySelector('.cart-content .cart-summary');
     if (!summary || document.querySelector('.scm')) return;
     load().then(function (items) {
       if (document.querySelector('.scm')) return;
-      var list = lastPick || pick(items);
+      var list = lastPick ? refill(lastPick, items) : pick(items);
       lastPick = list;
       if (!list.length) return;
       if (!document.getElementById('scm-css')) {
@@ -1080,7 +1089,6 @@
     priceIdFor(url).then(function (pid) {
       if (!pid || !window.shoptet || !shoptet.cartShared || !shoptet.cartShared.addToCart) { location.href = url; return; }
       b.classList.remove('is-busy'); b.classList.add('is-in'); b.textContent = '✓';
-      lastPick = (lastPick || []).filter(function (x) { return x.url !== url; });
       shoptet.cartShared.addToCart({ priceId: pid, amount: 1 });
     }).catch(function () { location.href = url; });
   });
