@@ -894,3 +894,200 @@
   var t; new MutationObserver(function () { clearTimeout(t); t = setTimeout(all, 80); }).observe(document.documentElement, { childList: true, subtree: true });
   if (document.readyState !== 'loading') all(); else document.addEventListener('DOMContentLoaded', all);
 })();
+
+
+/* === Merch od seedbank – box v košíku (27. 11. 2026, zdroj kosik-merch/merch-kosik.js) === */
+/* Merch od seedbank – box v košíku (náhrada doplňku FV Studio Cart Upsell)
+   Vzhled: varianta 4 z nahled-kosik-merch-3-varianty.html (27. 11. 2026)
+   - jen na /kosik/, vkládá se před blok „Vyberte si dárek“ (.cart-summary)
+   - data živě z kategorie /merch/ (hlavní výpis #products), cache 30 min v sessionStorage
+   - 9 karet: 3 nejlevnější + 6 náhodných; na mobilu 6 a „Zobrazit další“
+   - vynechá: bez fotky (dočasně, než se fotky doplní), vyprodané, už v košíku
+   - přidání: shoptet.cartShared.addToCart({priceId}); priceId se dotáhne z detailu až při kliknutí;
+     produkt s variantami (bez jednoho priceId) otevře detail
+   - TEST: zapne se jen po otevření /kosik/?merchtest=1 (vypnutí ?merchtest=0); bez toho nedělá nic */
+(function () {
+  'use strict';
+  var KEY = 'scmMerchTest', CACHE = 'scmMerchCache', TTL = 30 * 60 * 1000;
+  var q = location.search;
+  try {
+    if (/[?&]merchtest=1/.test(q)) localStorage.setItem(KEY, '1');
+    if (/[?&]merchtest=0/.test(q)) localStorage.removeItem(KEY);
+    if (localStorage.getItem(KEY) !== '1') return;   // ← po schválení tenhle řádek smazat
+  } catch (e) { return; }
+  if (!/^\/kosik\/?$/.test(location.pathname)) return;
+
+  var CSS = '' +
+    '.scm{font-family:Ubuntu,sans-serif;color:#333;margin:8px 0 28px;padding:20px 0 8px;border-top:1px solid #d7eadb;border-bottom:1px solid #d7eadb}' +
+    '.scm a{color:inherit;text-decoration:none}' +
+    '.scm-head{display:flex;align-items:flex-end;justify-content:space-between;gap:12px}' +
+    '.scm-kicker{margin:0 0 4px;font-size:12px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:#2a7d46}' +
+    '.scm-title{margin:0 0 4px;font-size:22px;line-height:1.2;font-weight:700;color:#1c2b23;letter-spacing:-.02em;text-transform:none}' +
+    '.scm-title span{color:#2a7d46}' +
+    '.scm-sub{margin:0 0 16px;font-size:14.5px;line-height:1.5;color:#555}' +
+    '.scm .scm-all{font-size:13px;font-weight:700;color:#2a7d46;white-space:nowrap;margin-bottom:18px}' +
+    '.scm .scm-all:hover{text-decoration:underline}' +
+    '.scm-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;padding-bottom:6px}' +
+    '.scm-item{display:flex;gap:12px;align-items:center;padding:10px 12px 10px 10px;border-radius:14px;background:#f7fdf9;border:1px solid #d7eadb;box-sizing:border-box;min-width:0}' +
+    '.scm-item:hover{border-color:#2a7d46}' +
+    '.scm-img{flex:0 0 64px;height:64px;border-radius:10px;background:#fff;overflow:hidden;display:block}' +
+    '.scm-img img{width:100%;height:100%;object-fit:contain;display:block}' +
+    '.scm-txt{min-width:0}' +
+    '.scm-brand{display:block;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#2a7d46;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+    '.scm .scm-name{display:block;font-size:13.5px;line-height:1.25;font-weight:700;color:#1c2b23;margin:1px 0 6px}' +
+    '.scm .scm-name:hover{color:#2a7d46}' +
+    '.scm-bot{display:flex;align-items:center;gap:8px}' +
+    '.scm-price{font-weight:700;color:#1c2b23;white-space:nowrap}' +
+    '.scm-add{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;padding:0;border:2px solid #2a7d46;background:#fff;color:#2a7d46;font:700 18px/1 Ubuntu,sans-serif;border-radius:999px;cursor:pointer;transition:background .15s,color .15s}' +
+    '.scm-add:hover,.scm-add.is-in{background:#2a7d46;color:#fff}' +
+    '.scm-add.is-busy{opacity:.5;cursor:wait}' +
+    '.scm-more{display:none;margin:4px 0 8px;width:100%;padding:10px;border:2px solid #2a7d46;background:#fff;color:#2a7d46;font:700 14px Ubuntu,sans-serif;border-radius:999px;cursor:pointer}' +
+    '@media (max-width:991px){.scm-grid{grid-template-columns:1fr 1fr}}' +
+    '@media (max-width:640px){.scm-grid{grid-template-columns:1fr;gap:10px}.scm .scm-all{margin-bottom:16px}' +
+    '.scm:not(.is-open) .scm-item:nth-child(n+7){display:none}.scm:not(.is-open) .scm-more{display:block}}';
+
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+
+  function splitName(n) {   // „Rolovací tácek plastový | Anesia Seeds“ → název + značka
+    var p = n.split('|');
+    return { name: p[0].trim(), brand: p.length > 1 ? p.slice(1).join('|').trim() : '' };
+  }
+
+  function parse(html) {
+    var doc = new DOMParser().parseFromString(html, 'text/html');
+    var box = doc.getElementById('products');
+    if (!box) return [];
+    var out = [], seen = {};
+    box.querySelectorAll('[data-micro="product"]').forEach(function (p) {
+      var id = p.getAttribute('data-micro-product-id');
+      var a = p.querySelector('a.name'), img = p.querySelector('a.image img');
+      var off = p.querySelector('[data-micro="offer"]');
+      if (!id || !a || !img || !off || seen[id]) return;
+      seen[id] = 1;
+      var src = img.getAttribute('data-src') || img.getAttribute('data-micro-image') || '';
+      var priceTxt = (p.querySelector('.price-final strong') || {}).textContent || '';
+      out.push({
+        id: id,
+        url: a.getAttribute('href'),
+        title: a.textContent.replace(/\s+/g, ' ').trim(),
+        img: src,
+        price: parseFloat(off.getAttribute('data-micro-price')) || 0,
+        priceTxt: priceTxt.replace(/\s+/g, ' ').trim(),
+        // bez údaje = produkt s variantami (sklad až po výběru) → nechat; vyřadit jen výslovně vyprodané
+        stock: !/OutOfStock|SoldOut|Discontinued/.test(off.getAttribute('data-micro-availability') || '')
+      });
+    });
+    return out;
+  }
+
+  function load() {
+    try {
+      var c = JSON.parse(sessionStorage.getItem(CACHE) || 'null');
+      if (c && Date.now() - c.t < TTL && c.cur === curKey()) return Promise.resolve(c.items);
+    } catch (e) {}
+    return fetch('/merch/', { credentials: 'same-origin' }).then(function (r) { return r.text(); }).then(function (h) {
+      var items = parse(h);
+      try { sessionStorage.setItem(CACHE, JSON.stringify({ t: Date.now(), cur: curKey(), items: items })); } catch (e) {}
+      return items;
+    });
+  }
+
+  function curKey() { try { return (shoptet.config.currencySymbol || '') + ''; } catch (e) { return ''; } }
+
+  function inCart() {
+    var s = {};
+    document.querySelectorAll('.cart-table a[href^="/"]').forEach(function (a) { s[a.getAttribute('href')] = 1; });
+    return s;
+  }
+
+  function shuffle(a) {
+    for (var k = a.length - 1; k > 0; k--) { var j = Math.floor(Math.random() * (k + 1)); var t = a[k]; a[k] = a[j]; a[j] = t; }
+    return a;
+  }
+
+  // Pořadí (zadání 27. 11. 2026): 3 nejlevnější papírky → 1 náhodný zapalovač → 5 náhodných z ostatního merche.
+  // Oblečení nikdy. Bez fotky zatím ne (papírky King Size MIX se ukážou, až dostanou fotku).
+  function pick(items) {
+    var cart = inCart();
+    var ok = items.filter(function (i) {
+      return i.stock && i.img && !/missing_images/.test(i.img) && !cart[i.url] &&
+        !/oble[cč]en|tri[cč]k|mikin|[cč]epic|k[sš]iltov|ripper/i.test(i.title + ' ' + i.url);
+    });
+    var isPap = function (i) { return /pap[ií]r/i.test(i.title); };
+    var isLight = function (i) { return /zapalova/i.test(i.title); };
+    var pap = ok.filter(isPap).sort(function (a, b) { return a.price - b.price; }).slice(0, 3);
+    var light = shuffle(ok.filter(function (i) { return isLight(i) && pap.indexOf(i) < 0; })).slice(0, 1);
+    var used = pap.concat(light);
+    var rest = shuffle(ok.filter(function (i) { return used.indexOf(i) < 0; }));
+    return used.concat(rest).slice(0, 9);
+  }
+
+  function card(i) {
+    var n = splitName(i.title);
+    return '<div class="scm-item" data-id="' + esc(i.id) + '" data-url="' + esc(i.url) + '">' +
+      '<a class="scm-img" href="' + esc(i.url) + '" target="_blank" rel="noopener"><img src="' + esc(i.img) + '" alt="' + esc(i.title) + '" loading="lazy"></a>' +
+      '<div class="scm-txt">' + (n.brand ? '<span class="scm-brand">' + esc(n.brand) + '</span>' : '') +
+      '<a class="scm-name" href="' + esc(i.url) + '" target="_blank" rel="noopener">' + esc(n.name) + '</a>' +
+      '<div class="scm-bot"><span class="scm-price">' + esc(i.priceTxt) + '</span>' +
+      '<button type="button" class="scm-add" title="Přidat do košíku" aria-label="Přidat ' + esc(n.name) + ' do košíku">+</button></div></div></div>';
+  }
+
+  var lastPick = null;
+
+  function render() {
+    var summary = document.querySelector('.cart-content .cart-summary');
+    if (!summary || document.querySelector('.scm')) return;
+    load().then(function (items) {
+      if (document.querySelector('.scm')) return;
+      var list = lastPick || pick(items);
+      lastPick = list;
+      if (!list.length) return;
+      if (!document.getElementById('scm-css')) {
+        var st = document.createElement('style'); st.id = 'scm-css'; st.textContent = CSS; document.head.appendChild(st);
+      }
+      var el = document.createElement('section');
+      el.className = 'scm';
+      el.innerHTML = '<div class="scm-head"><div><p class="scm-kicker">Merch od seedbank</p>' +
+        '<h3 class="scm-title">Přibal si <span>kus značky</span></h3>' +
+        '<p class="scm-sub">Sběratelské kousky s logem výrobců.</p></div>' +
+        '<a class="scm-all" href="/merch/">Celý merch →</a></div>' +
+        '<div class="scm-grid">' + list.map(card).join('') + '</div>' +
+        (list.length > 6 ? '<button type="button" class="scm-more">Zobrazit další</button>' : '');
+      var s2 = document.querySelector('.cart-content .cart-summary');
+      if (!s2) return;
+      s2.parentNode.insertBefore(el, s2);
+    }).catch(function () {});
+  }
+
+  function priceIdFor(url) {
+    return fetch(url, { credentials: 'same-origin' }).then(function (r) { return r.text(); }).then(function (h) {
+      var doc = new DOMParser().parseFromString(h, 'text/html');
+      var f = doc.getElementById('product-detail-form');
+      if (!f) return null;
+      var ins = f.querySelectorAll('input[type="hidden"][name="priceId"]');
+      if (ins.length !== 1 || f.querySelector('select[name="priceId"], .variant-list, [name^="parameterValueId"]')) return null;
+      return ins[0].value || null;
+    });
+  }
+
+  document.addEventListener('click', function (e) {
+    var more = e.target.closest && e.target.closest('.scm-more');
+    if (more) { more.closest('.scm').classList.add('is-open'); return; }
+    var b = e.target.closest && e.target.closest('.scm-add');
+    if (!b || b.classList.contains('is-busy') || b.classList.contains('is-in')) return;
+    var it = b.closest('.scm-item'), url = it.getAttribute('data-url');
+    b.classList.add('is-busy');
+    priceIdFor(url).then(function (pid) {
+      if (!pid || !window.shoptet || !shoptet.cartShared || !shoptet.cartShared.addToCart) { location.href = url; return; }
+      b.classList.remove('is-busy'); b.classList.add('is-in'); b.textContent = '✓';
+      lastPick = (lastPick || []).filter(function (x) { return x.url !== url; });
+      shoptet.cartShared.addToCart({ priceId: pid, amount: 1 });
+    }).catch(function () { location.href = url; });
+  });
+
+  // Shoptet po změně košíku překresluje obsah → box vložit znovu
+  ['ShoptetDOMCartContentLoaded', 'ShoptetCartUpdated', 'ShoptetDOMPageContentLoaded'].forEach(function (ev) {
+    document.addEventListener(ev, function () { setTimeout(render, 50); });
+  });
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', render); else render();
+})();
