@@ -1224,7 +1224,7 @@
     c.setAttribute('aria-hidden', 'true');
     c.style.cssText = 'position:fixed;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:2147483000';
     b.appendChild(c);
-    var x = c.getContext('2d'), W, H, D, F = [], on = false;
+    var x = c.getContext('2d'), W, H, D, F = [], on = false, mob = false, last = 0;
 
     function flake(any) {
       var z = Math.random();
@@ -1234,16 +1234,21 @@
     function size() {
       D = Math.min(window.devicePixelRatio || 1, 1.5); W = innerWidth; H = innerHeight;
       c.width = Math.round(W * D); c.height = Math.round(H * D); x.setTransform(D, 0, 0, D, 0, 0);
-      var n = Math.round(Math.min(W < 768 ? 90 : 260, Math.max(60, W * H / 6500)));
+      mob = W < 768;
+      var n = mob ? 50 : Math.round(Math.min(260, Math.max(60, W * H / 6500)));
       while (F.length < n) F.push(flake(true));
       F.length = n;
     }
-    function step() {
+    function step(ts) {
       if (!on) return;
+      // mobil: kreslit 30× za sekundu (každý druhý snímek), pohyb ×2, aby vločky padaly stejně rychle
+      if (mob && ts - last < 30) { requestAnimationFrame(step); return; }
+      last = ts;
+      var k = mob ? 2 : 1;
       x.clearRect(0, 0, W, H);
       for (var i = 0; i < F.length; i++) {
         var f = F[i];
-        f.y += f.v; f.s += .012 * f.w; f.x += Math.sin(f.s) * .6 * f.w;
+        f.y += f.v * k; f.s += .012 * f.w * k; f.x += Math.sin(f.s) * .6 * f.w * k;
         if (f.y > H + 10) { F[i] = flake(false); continue; }
         if (f.x < -10) f.x = W + 10; else if (f.x > W + 10) f.x = -10;
         x.beginPath(); x.arc(f.x, f.y, f.r, 0, 6.283);
