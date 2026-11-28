@@ -676,7 +676,7 @@
         if (window.innerWidth > 767) root.querySelectorAll('.scf-open').forEach(function (o) { o.classList.remove('scf-open'); });
         s.classList.toggle('scf-open', !open);
       });
-      f.querySelector('button').addEventListener('click', function () { s.classList.remove('scf-open'); });
+      f.querySelector('.scf-done').addEventListener('click', function () { s.classList.remove('scf-open'); });
       row.appendChild(s);
     });
     if (v === 'd') { // vzhled A, pořadí podle témat, mezi skupinami tenký oddělovač
