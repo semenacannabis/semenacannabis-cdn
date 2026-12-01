@@ -1267,3 +1267,70 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 })();
 /* === ZIMA KONEC === */
+
+/* === BLOG PRODUKTY (dlaždice produktů v článcích, 1. 12. 2026) === */
+(function () {
+function run() {
+(function () {
+  if (!/^\/blog\/[^/]+\/?$/.test(location.pathname)) return;
+  if (/thc/i.test(location.pathname)) return;
+  var box = document.querySelector('.news-item-detail .text');
+  if (!box) return;
+  var links = [].filter.call(box.querySelectorAll('a.button[href]'), function (a) {
+    var u = new URL(a.getAttribute('href'), location.origin);
+    return u.origin === location.origin && !/^\/(blog|vyhledavani)\//.test(u.pathname) && u.pathname !== '/';
+  }).slice(0, 15);
+  if (!links.length) return;
+
+  if (!document.getElementById('sc-bp-css')) {
+    var st = document.createElement('style'); st.id = 'sc-bp-css';
+    st.textContent =
+      '.sc-bp{display:flex;align-items:center;gap:14px;margin:14px 0 0;padding:12px;border:1px solid #e1e1e1;border-radius:10px;background:#fff;text-decoration:none!important;color:#333!important;transition:box-shadow .2s,border-color .2s}' +
+      '.sc-bp:hover{border-color:#3aa87d;box-shadow:0 4px 14px rgba(20,75,63,.12)}' +
+      '.sc-bp img{width:76px;height:76px;object-fit:contain;flex:0 0 76px;border-radius:6px;background:#f6f6f6}' +
+      '.sc-bp-i{flex:1;min-width:0;line-height:1.3}' +
+      '.sc-bp-n{display:block;font-weight:700;color:#144b3f;font-size:15px}' +
+      '.sc-bp-b{display:block;font-size:12px;color:#777;margin-top:2px}' +
+      '.sc-bp-p{display:block;margin-top:6px;font-size:15px;font-weight:700;color:#333}' +
+      '.sc-bp-p s{font-weight:400;color:#999;font-size:13px;margin-left:6px}' +
+      '.sc-bp-a{display:block;font-size:12px;color:#3aa87d;margin-top:2px}' +
+      '.sc-bp-c{flex:0 0 auto;background:#144b3f;color:#fff;border-radius:5px;padding:10px 16px;font-weight:700;font-size:14px;white-space:nowrap}' +
+      '.sc-bp:hover .sc-bp-c{background:#3aa87d}' +
+      '@media (max-width:520px){.sc-bp{flex-wrap:wrap}.sc-bp-c{flex:1 0 100%;text-align:center}}';
+    document.head.appendChild(st);
+  }
+
+  var price = function (t) {
+    if (!t) return '';
+    t = t.replace(/\s+/g, ' ');
+    var m = t.match(/od [\d  ,]+Kč/) || t.match(/[\d  ,]+Kč/);
+    return m ? m[0].trim().replace(/,\d\d(?= Kč)/, '') : '';
+  };
+  var esc = function (s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
+
+  links.forEach(function (a) {
+    fetch(a.href, { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.text() : null; }).then(function (h) {
+      if (!h) return;
+      var d = new DOMParser().parseFromString(h, 'text/html');
+      if (!d.querySelector('form[action*="addCartItem"], input[name=priceId]')) return; // není produkt
+      var q = function (s) { var e = d.querySelector(s); return e ? e.textContent.replace(/\s+/g, ' ').trim() : ''; };
+      var h1 = q('h1'), parts = h1.split('|'), name = parts[0].split(' – ')[0].trim(), brand = (parts[1] || '').trim();
+      var im = d.querySelector('.p-image img, .p-main-image img'), src = im ? im.getAttribute('src') : '';
+      var pf = price(q('.price-final')), ps = price(q('.price-standard'));
+      var av = q('.availability-label');
+      var c = document.createElement('a');
+      c.className = 'sc-bp'; c.href = a.href;
+      c.innerHTML = (src ? '<img src="' + esc(src) + '" alt="' + esc(name) + '" loading="lazy" width="76" height="76">' : '') +
+        '<span class="sc-bp-i"><span class="sc-bp-n">' + esc(name) + '</span>' +
+        (brand ? '<span class="sc-bp-b">' + esc(brand) + '</span>' : '') +
+        (pf ? '<span class="sc-bp-p">' + esc(pf) + (ps && ps !== pf ? '<s>' + esc(ps.replace(/^od /, '')) + '</s>' : '') + '</span>' : '') +
+        (av ? '<span class="sc-bp-a">' + esc(av) + '</span>' : '') + '</span>' +
+        '<span class="sc-bp-c">Detail →</span>';
+      a.replaceWith(c);
+    }).catch(function () {});
+  });
+})();
+}
+if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", run); else run();
+})();
+/* === BLOG PRODUKTY KONEC === */
