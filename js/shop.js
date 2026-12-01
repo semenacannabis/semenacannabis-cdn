@@ -1269,20 +1269,88 @@
 /* === ZIMA KONEC === */
 
 /* === BLOG PRODUKTY (dlaždice produktů v článcích, 1. 12. 2026) === */
+/* 1) tlačítko a.button na produkt → karta na místě; 2) odkazy na produkty v textu → blok „Genetiky z článku“ na konci (max 6).
+   Ne v článcích s „thc“ v adrese ani v TOP 10 nejsilnějších. Fair Seeds nikdy. Načítá se až při přiblížení, data v sessionStorage 30 min. */
 (function () {
-function run() {
-(function () {
-  if (!/^\/blog\/[^/]+\/?$/.test(location.pathname)) return;
-  if (/thc/i.test(location.pathname)) return;
-  var box = document.querySelector('.news-item-detail .text');
-  if (!box) return;
-  var links = [].filter.call(box.querySelectorAll('a.button[href]'), function (a) {
-    var u = new URL(a.getAttribute('href'), location.origin);
-    return u.origin === location.origin && !/^\/(blog|vyhledavani)\//.test(u.pathname) && u.pathname !== '/';
-  }).slice(0, 15);
-  if (!links.length) return;
+  var SKIP = /thc|top-10-nejsilnejsich/i, MAXG = 6, TTL = 18e5, CK = 'scbp:';
+  function run() {
+    if (!/^\/blog\/[^/]+\/?$/.test(location.pathname) || SKIP.test(location.pathname)) return;
+    var box = document.querySelector('.news-item-detail .text');
+    if (!box) return;
+    var prodPath = function (a) {
+      var u = new URL(a.getAttribute('href'), location.origin);
+      return u.origin === location.origin && /^\/[a-z0-9-]+\/$/.test(u.pathname) && !/^\/(blog|vyhledavani|kosik|znacka)\/$/.test(u.pathname) ? u.pathname : '';
+    };
+    var btns = [], seen = {}, inl = [];
+    [].forEach.call(box.querySelectorAll('a[href]'), function (a) {
+      var p = prodPath(a); if (!p) return;
+      if (a.classList.contains('button')) { btns.push([a, p]); seen[p] = 1; }
+    });
+    [].forEach.call(box.querySelectorAll('a[href]'), function (a) {
+      var p = prodPath(a); if (!p || a.classList.contains('button') || seen[p]) return;
+      seen[p] = 1; inl.push(p);
+    });
+    if (!btns.length && !inl.length) return;
 
-  if (!document.getElementById('sc-bp-css')) {
+    css();
+    var esc = function (s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
+    var price = function (t) { t = (t || '').replace(/\s+/g, ' '); var m = t.match(/od [\d ,]+Kč/) || t.match(/[\d ,]+Kč/); return m ? m[0].trim().replace(/,\d\d(?= Kč)/, '') : ''; };
+
+    /* fronta: max 3 souběžné dotazy */
+    var q = [], act = 0;
+    function pump() { while (act < 3 && q.length) { var j = q.shift(); act++; load(j[0]).then(j[1], function () { j[1](null); }).then(function () { act--; pump(); }); } }
+    function get(p) { return new Promise(function (res) { q.push([p, res]); pump(); }); }
+    function load(p) {
+      try { var c = JSON.parse(sessionStorage.getItem(CK + p) || 'null'); if (c && Date.now() - c.t < TTL) return Promise.resolve(c.d); } catch (e) {}
+      return fetch(p, { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.text() : ''; }).then(function (h) {
+        var d = h && new DOMParser().parseFromString(h, 'text/html'), o = null;
+        if (d && d.body && d.body.classList.contains('type-product')) {
+          var t = function (s) { var e = d.querySelector(s); return e ? e.textContent.replace(/\s+/g, ' ').trim() : ''; };
+          var h1 = t('h1').split('|'), im = d.querySelector('.p-image img, .p-main-image img'), src = im ? im.getAttribute('src') || '' : '';
+          var av = t('.availability-label');
+          o = { n: h1[0].split(' – ')[0].trim(), b: (h1[1] || '').trim(),
+            i: src.replace(/^https:\/\/cdn\.myshoptet\.com\/usr\/[^/]+\/user\/shop\/big\/([^?]+).*$/, '/user/shop/detail_small/$1'),
+            p: price(t('.price-final')), s: price(t('.price-standard')), a: /zvolte/i.test(av) ? '' : av };
+          if (/fair\s*seeds/i.test(o.b + ' ' + o.n)) o = null;
+        }
+        try { sessionStorage.setItem(CK + p, JSON.stringify({ t: Date.now(), d: o })); } catch (e) {}
+        return o;
+      });
+    }
+    function card(p, o) {
+      var c = document.createElement('a'); c.className = 'sc-bp'; c.href = p;
+      c.innerHTML = (o.i ? '<img src="' + esc(o.i) + '" alt="' + esc(o.n) + '" loading="lazy" decoding="async" width="76" height="76">' : '') +
+        '<span class="sc-bp-i"><span class="sc-bp-n">' + esc(o.n) + '</span>' + (o.b ? '<span class="sc-bp-b">' + esc(o.b) + '</span>' : '') +
+        (o.p ? '<span class="sc-bp-p">' + esc(o.p) + (o.s && o.s !== o.p ? '<s>' + esc(o.s.replace(/^od /, '')) + '</s>' : '') + '</span>' : '') +
+        (o.a ? '<span class="sc-bp-a">' + esc(o.a) + '</span>' : '') + '</span><span class="sc-bp-c">Detail →</span>';
+      return c;
+    }
+    function near(el, fn) {
+      if (!('IntersectionObserver' in window)) return fn();
+      var io = new IntersectionObserver(function (es) { if (es[0].isIntersecting) { io.disconnect(); fn(); } }, { rootMargin: '800px 0px' });
+      io.observe(el);
+    }
+    btns.forEach(function (x) {
+      near(x[0], function () { get(x[1]).then(function (o) { if (o) x[0].replaceWith(card(x[1], o)); }); });
+    });
+    if (inl.length) {
+      var g = document.createElement('div'); g.className = 'sc-bg'; g.hidden = true;
+      g.innerHTML = '<h2>Genetiky z článku</h2><p>Odrůdy, o kterých se v textu píše, s aktuální cenou a skladem.</p><div class="sc-bg-l"></div>';
+      var sn = document.createElement('div'); sn.style.height = '1px';
+      box.appendChild(sn); box.appendChild(g);
+      near(sn, function () {
+        /* paralelně (fronta po 3), vkládá se v pořadí z článku */
+        var l = g.querySelector('.sc-bg-l'), got = 0, list = inl.slice(0, 10), ps = list.map(get), i = 0;
+        (function next() {
+          if (got >= MAXG || i >= list.length) return;
+          var p = list[i];
+          ps[i++].then(function (o) { if (o && got < MAXG) { l.appendChild(card(p, o)); got++; g.hidden = false; } next(); });
+        })();
+      });
+    }
+  }
+  function css() {
+    if (document.getElementById('sc-bp-css')) return;
     var st = document.createElement('style'); st.id = 'sc-bp-css';
     st.textContent =
       '.sc-bp{display:flex;align-items:center;gap:14px;margin:14px 0 0;padding:12px;border:1px solid #e1e1e1;border-radius:10px;background:#fff;text-decoration:none!important;color:#333!important;transition:box-shadow .2s,border-color .2s}' +
@@ -1296,41 +1364,15 @@ function run() {
       '.sc-bp-a{display:block;font-size:12px;color:#3aa87d;margin-top:2px}' +
       '.sc-bp-c{flex:0 0 auto;background:#144b3f;color:#fff;border-radius:5px;padding:10px 16px;font-weight:700;font-size:14px;white-space:nowrap}' +
       '.sc-bp:hover .sc-bp-c{background:#3aa87d}' +
+      '.sc-bg{margin:40px 0 10px;padding:22px;border-radius:12px;background:#f3f8f5;border:1px solid #d6e9df}' +
+      '.sc-bg[hidden]{display:none}' +
+      '.sc-bg h2{margin:0 0 4px;color:#144b3f;font-size:22px}' +
+      '.sc-bg>p{margin:0 0 6px;color:#555;font-size:14px}' +
+      '.sc-bg-l{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}' +
+      '@media (max-width:760px){.sc-bg-l{grid-template-columns:1fr}.sc-bg{padding:16px}}' +
       '@media (max-width:520px){.sc-bp{flex-wrap:wrap}.sc-bp-c{flex:1 0 100%;text-align:center}}';
     document.head.appendChild(st);
   }
-
-  var price = function (t) {
-    if (!t) return '';
-    t = t.replace(/\s+/g, ' ');
-    var m = t.match(/od [\d  ,]+Kč/) || t.match(/[\d  ,]+Kč/);
-    return m ? m[0].trim().replace(/,\d\d(?= Kč)/, '') : '';
-  };
-  var esc = function (s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
-
-  links.forEach(function (a) {
-    fetch(a.href, { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.text() : null; }).then(function (h) {
-      if (!h) return;
-      var d = new DOMParser().parseFromString(h, 'text/html');
-      if (!d.querySelector('form[action*="addCartItem"], input[name=priceId]')) return; // není produkt
-      var q = function (s) { var e = d.querySelector(s); return e ? e.textContent.replace(/\s+/g, ' ').trim() : ''; };
-      var h1 = q('h1'), parts = h1.split('|'), name = parts[0].split(' – ')[0].trim(), brand = (parts[1] || '').trim();
-      var im = d.querySelector('.p-image img, .p-main-image img'), src = im ? im.getAttribute('src') : '';
-      var pf = price(q('.price-final')), ps = price(q('.price-standard'));
-      var av = q('.availability-label');
-      var c = document.createElement('a');
-      c.className = 'sc-bp'; c.href = a.href;
-      c.innerHTML = (src ? '<img src="' + esc(src) + '" alt="' + esc(name) + '" loading="lazy" width="76" height="76">' : '') +
-        '<span class="sc-bp-i"><span class="sc-bp-n">' + esc(name) + '</span>' +
-        (brand ? '<span class="sc-bp-b">' + esc(brand) + '</span>' : '') +
-        (pf ? '<span class="sc-bp-p">' + esc(pf) + (ps && ps !== pf ? '<s>' + esc(ps.replace(/^od /, '')) + '</s>' : '') + '</span>' : '') +
-        (av ? '<span class="sc-bp-a">' + esc(av) + '</span>' : '') + '</span>' +
-        '<span class="sc-bp-c">Detail →</span>';
-      a.replaceWith(c);
-    }).catch(function () {});
-  });
-})();
-}
-if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", run); else run();
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run); else run();
 })();
 /* === BLOG PRODUKTY KONEC === */
